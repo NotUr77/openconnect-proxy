@@ -1,0 +1,19 @@
+package.json
+  s_76d18bce2cbf67::t_7212a49c33f61e 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612110018.113",
+  "base_commit_sha": "b70cce260e7369cc67401d8cd1d8801d8e89c685",
+  "prompts": {},
+  "sessions": {
+    "s_76d18bce2cbf67": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274b6-3109-7d21-b962-c7d69bc6c738",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "NotUr77 <87253992+NotUr77@users.noreply.github.com>"
+    }
+  }
+}
