@@ -1,0 +1,23 @@
+src/openconnect-proxy.tsx
+  s_76d18bce2cbf67::t_40d32160ba9861 16,19,30-31,33,44,64-67,77,109,111
+src/vpn-helper.ts
+  s_76d18bce2cbf67::t_de253d44ee2d63 1-24,40-42,285
+tests/test_vpn.py
+  s_76d18bce2cbf67::t_ff63836ac1917b 1,12-27,51-73,82,88,107,110-112,115,123,141-143,145-153,160-161,181,189,200-202,207,210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612110018.113",
+  "base_commit_sha": "5343fb84b8e2508d50ac1fe20b05d842ea882f0d",
+  "prompts": {},
+  "sessions": {
+    "s_76d18bce2cbf67": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274b6-3109-7d21-b962-c7d69bc6c738",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "NotUr77 <87253992+NotUr77@users.noreply.github.com>"
+    }
+  }
+}
