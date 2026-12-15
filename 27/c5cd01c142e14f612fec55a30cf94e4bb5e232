@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_76d18bce2cbf67::t_a976b221961f57 3
+README.md
+  s_76d18bce2cbf67::t_1cef6528b2ce8b 27,29
+package-lock.json
+  s_76d18bce2cbf67::t_5fd81f07c3f0e5 10-11,1171-1188,1841-1849
+package.json
+  s_76d18bce2cbf67::t_d32d20695c5b01 5,29-30,81
+src/openconnect-proxy.tsx
+  s_76d18bce2cbf67::t_54c98482805c68 10,12-13,28-34,37,40-45,47-54,57,69,73,79-82,85-86,97,103-104,106-107,118,122-123,132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612110018.113",
+  "base_commit_sha": "27c5cd01c142e14f612fec55a30cf94e4bb5e232",
+  "prompts": {},
+  "sessions": {
+    "s_76d18bce2cbf67": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274b6-3109-7d21-b962-c7d69bc6c738",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "NotUr77 <87253992+NotUr77@users.noreply.github.com>"
+    }
+  }
+}
