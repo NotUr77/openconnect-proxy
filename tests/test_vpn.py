@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import select
@@ -8,7 +9,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from assets import vpn
+
+def prepare_helper(support):
+    subprocess.run(
+        [
+            "node",
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            'import { prepareHelper } from "./src/vpn-helper.ts"; await prepareHelper(process.argv[1]);',
+            str(support),
+        ],
+        check=True,
+        timeout=10,
+    )
+    return support / "vpn.py"
+
 
 # Replace the gateway with a local PTY conversation and a disconnected VPNFD.
 FAKE_GATEWAY = r"""
@@ -32,6 +48,29 @@ with subprocess.Popen(script, pass_fds=(b.fileno(),), env=env) as proxy:
 
 
 class TestVPN(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        helper = prepare_helper(Path(temp.name))
+        spec = importlib.util.spec_from_file_location("vpn", helper)
+        cls.vpn = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.vpn)
+
+    def test_helper_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            support = Path(tmp) / "App Support"
+            script = prepare_helper(support)
+            self.assertEqual(script.stat().st_mode & 0o777, 0o600)
+            original = script.read_bytes()
+            inode = script.stat().st_ino
+            prepare_helper(support)
+            self.assertEqual(script.stat().st_ino, inode)
+            script.write_text("outdated")
+            prepare_helper(support)
+            self.assertEqual(script.read_bytes(), original)
+            self.assertEqual(list(support.iterdir()), [script])
+
     def setUp(self):
         self.settings = {
             "gateway": "https://vpn.example.com:8443/team",
@@ -40,13 +79,13 @@ class TestVPN(unittest.TestCase):
         }
 
     def test_preferences(self):
-        argv, port = vpn.build_command(self.settings)
+        argv, port = self.vpn.build_command(self.settings)
         self.assertEqual(port, 23456)
         self.assertEqual(argv[-1], self.settings["gateway"])
         self.assertTrue(argv[-2].endswith(" -D 23456"))
         self.assertIn("--user=alex", argv)
         self.assertFalse(any(arg.startswith("--authgroup") for arg in argv))
-        argv, _ = vpn.build_command(dict(self.settings, authGroup="Team A"))
+        argv, _ = self.vpn.build_command(dict(self.settings, authGroup="Team A"))
         self.assertIn("--authgroup=Team A", argv)
 
     def test_invalid_settings(self):
@@ -65,15 +104,15 @@ class TestVPN(unittest.TestCase):
                     self.subTest(field=field, value=value),
                     self.assertRaises(RuntimeError),
                 ):
-                    vpn.build_command({**self.settings, field: value})
+                    self.vpn.build_command({**self.settings, field: value})
 
     def test_prompts(self):
-        self.assertFalse(vpn.next_prompt(b"Passwo", 0))
-        self.assertTrue(vpn.next_prompt(b"login\r\nPassword: ", 0))
-        self.assertTrue(vpn.next_prompt(b"Response:", 1))
+        self.assertFalse(self.vpn.next_prompt(b"Passwo", 0))
+        self.assertTrue(self.vpn.next_prompt(b"login\r\nPassword: ", 0))
+        self.assertTrue(self.vpn.next_prompt(b"Response:", 1))
         for phase in (1, 2):
             with self.assertRaises(RuntimeError):
-                vpn.next_prompt(b"Password:", phase)
+                self.vpn.next_prompt(b"Password:", phase)
 
     def test_invalid_credentials(self):
         for payload in (
@@ -81,7 +120,7 @@ class TestVPN(unittest.TestCase):
             r'{"password":"dummy\n","response":"123456"}',
         ):
             result = subprocess.run(
-                [sys.executable, vpn.__file__],
+                [sys.executable, "-I", "-B", self.vpn.__file__],
                 input=payload,
                 check=False,
                 capture_output=True,
@@ -99,17 +138,27 @@ class TestVPN(unittest.TestCase):
     def run_session(self, use_response):
         with tempfile.TemporaryDirectory(dir="/tmp") as home:
             env = dict(os.environ, HOME=home)
-            base = Path(home) / ".ocp-raycast"
+            support = Path(home) / "Application Support" / ("long-path-" * 12)
+            helper = prepare_helper(support)
+            base = support / "session"
             base.mkdir(mode=0o700)
-            with socket.socket(socket.AF_UNIX) as stale:
-                stale.bind(str(base / "control"))
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import socket; socket.socket(socket.AF_UNIX).bind('session/control')",
+                ],
+                cwd=support,
+                check=True,
+            )
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
 
             def request(command):
                 return subprocess.check_output(
-                    [sys.executable, vpn.__file__, command],
+                    [sys.executable, "-I", "-B", helper, command],
+                    cwd=support,
                     env=env,
                     text=True,
                     timeout=4,
@@ -129,7 +178,7 @@ class TestVPN(unittest.TestCase):
             if use_response:
                 payload["response"] = "123456"
             code = """
-from assets import vpn
+import vpn
 vpn.PREFIXES = (str(vpn.Path.home()), *vpn.PREFIXES)
 assert vpn.find("openconnect") == str(vpn.Path.home() / "openconnect")
 vpn.main()
@@ -137,6 +186,7 @@ vpn.main()
             with subprocess.Popen(
                 [sys.executable, "-c", code],
                 env=env,
+                cwd=support,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
@@ -147,13 +197,17 @@ vpn.main()
                     self.assertTrue(select.select([session.stdout], [], [], 6)[0])
                     self.assertEqual(session.stdout.readline(), "OK\n")
                     self.assertEqual(request("status"), f"connected {port}")
+                    self.assertTrue((base / "control").is_socket())
+                    self.assertTrue((base / "lock").is_file())
+                    self.assertFalse((Path(home) / ".ocp-raycast").exists())
                     duplicate = subprocess.run(
                         [
                             sys.executable,
                             "-c",
-                            "from assets import vpn; vpn.serve({}, [], 12345)",
+                            "import vpn; vpn.serve({}, [], 12345)",
                         ],
                         env=env,
+                        cwd=support,
                         check=False,
                         capture_output=True,
                         text=True,
