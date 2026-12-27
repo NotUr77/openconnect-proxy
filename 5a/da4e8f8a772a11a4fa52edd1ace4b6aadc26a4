@@ -1,0 +1,25 @@
+CHANGELOG.md
+  s_76d18bce2cbf67::t_93024de4dba8b2 3-9
+src/widgets/proxy-status.tsx
+  s_76d18bce2cbf67::t_16a93c6874dc1e 36
+assets/link-outline.svg
+  s_76d18bce2cbf67::t_eb4fc92c8165a5 1-5
+tests/test_vpn.py
+  s_76d18bce2cbf67::t_a3888fff8c1f4b 12,228-239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5ada4e8f8a772a11a4fa52edd1ace4b6aadc26a4",
+  "prompts": {},
+  "sessions": {
+    "s_76d18bce2cbf67": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274b6-3109-7d21-b962-c7d69bc6c738",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "NotUr77 <87253992+NotUr77@users.noreply.github.com>"
+    }
+  }
+}
