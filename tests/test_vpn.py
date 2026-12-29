@@ -51,8 +51,8 @@ assert "--resolve=node.example.com:192.0.2.4" in sys.argv
 assert sys.argv[-1] == "https://node.example.com/target"
 assert "dummy-session" not in sys.argv
 assert input() == "dummy-session"
-if os.environ.get("TEST_FAILURE"):
-    print(os.environ["TEST_FAILURE"])
+if os.path.exists("failure"):
+    print(open("failure").read())
     sys.exit(1)
 def stop(sig, frame):
     with open("signals", "a") as f:
@@ -265,7 +265,7 @@ class TestVPN(unittest.TestCase):
             ):
                 credentials = {"password": "dummy-password", "response": "123456"}
                 self.vpn.supervise(None, None, None, "connect", credentials)
-                calls = [call.args[-2:] for call in tunnel.call_args_list]
+                calls = [call.args[3:5] for call in tunnel.call_args_list]
                 self.assertEqual(
                     calls,
                     [("connect", credentials)] + [("recover", {})] * (attempts - 1),
@@ -311,17 +311,17 @@ class TestVPN(unittest.TestCase):
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
 
-            def request(command):
+            def request(command, **overrides):
                 return subprocess.check_output(
                     [sys.executable, "-I", "-B", helper, command],
                     cwd=support,
                     env=env,
-                    stdin=subprocess.DEVNULL,
+                    input=json.dumps(self.settings | {"port": str(port)} | overrides),
                     text=True,
                     timeout=4,
                 ).strip()
 
-            self.assertEqual(request("status"), "offline")
+            self.assertEqual(request("status"), "empty")
             fake = Path(home) / "openconnect"
             fake.write_text(f"#!{sys.executable}\n{FAKE_GATEWAY}")
             fake.chmod(0o700)
@@ -338,19 +338,6 @@ class TestVPN(unittest.TestCase):
 import vpn
 vpn.PREFIXES = (str(vpn.Path.home()), *vpn.PREFIXES)
 assert vpn.find("openconnect") == str(vpn.Path.home() / "openconnect")
-class FakeKeychain:
-    def __init__(self, data):
-        self.path = vpn.Path("mock-session")
-    def access(self, action, value=None):
-        if action == "save":
-            self.path.write_bytes(value)
-        elif action == "delete":
-            self.path.unlink(missing_ok=True)
-        elif action == "read" and self.path.exists():
-            return vpn.json.loads(self.path.read_bytes())
-        else:
-            return self.path.exists()
-vpn.Keychain = FakeKeychain
 probe = vpn.proxy_ready
 def test_probe(port):
     if vpn.Path("unresponsive").exists() and not vpn.Path("signals").exists():
@@ -407,78 +394,75 @@ vpn.main()
                         )
                         (support / "signals").unlink()
                         (support / "unresponsive").unlink()
-                    request("stop")
+                    self.assertEqual(request("stop"), "STOPPED")
+                    self.assertEqual(request("status"), "saved")
+                    self.assertEqual(request("status", username="another"), "empty")
+                    self.assertEqual(
+                        request("resume", authGroup="other"), "AUTH_REQUIRED"
+                    )
+                    self.assertEqual(request("status"), "saved")
+                    self.assertFalse(self.vpn.proxy_ready(port))
+                    self.assertEqual(
+                        (support / "signals").read_text().strip(), "SIGHUP"
+                    )
+                    for f in support.rglob("*"):
+                        if f.is_file() and f != helper:
+                            for secret in [
+                                b"dummy-session",
+                                b"dummy-password",
+                                b"123456",
+                            ]:
+                                self.assertNotIn(secret, f.read_bytes())
+
+                    if recover:
+                        (support / "failure").write_text("Network unavailable")
+                        self.assertIn("Could not establish", request("resume"))
+                        self.assertEqual(request("status"), "saved")
+                        (support / "failure").write_text("HTTP/1.1 401 Unauthorized")
+                        self.assertEqual(request("resume"), "AUTH_REQUIRED")
+                    elif use_response:
+                        self.assertEqual(request("resume"), "OK")
+                        self.assertTrue(
+                            request("status").startswith(f"connected {port} ")
+                        )
+                        self.assertEqual(request("logout"), "SIGNED_OUT")
+                        self.assertEqual(
+                            (support / "signals").read_text().splitlines(),
+                            ["SIGHUP", "SIGINT"],
+                        )
+                    else:
+                        fake.unlink()
+                        self.assertEqual(request("logout"), "SIGNED_OUT")
+                        self.assertEqual(
+                            (support / "signals").read_text().splitlines(), ["SIGHUP"]
+                        )
                     self.assertEqual(session.wait(timeout=5), 0)
-                    self.assertEqual(request("status"), "offline")
                     self.assertFalse((base / "control").exists())
+                    self.assertEqual(request("status"), "empty")
+                    self.assertEqual(request("resume"), "AUTH_REQUIRED")
                 finally:
                     if session.poll() is None:
-                        session.kill()
+                        session.terminate()
 
-            saved = support / "mock-session"
-            self.assertEqual(
-                set(json.loads(saved.read_bytes())),
-                {"COOKIE", "CONNECT_URL", "RESOLVE", "FINGERPRINT"},
-            )
-            self.assertNotIn(b"dummy-password", saved.read_bytes())
-            self.assertNotIn(b"123456", saved.read_bytes())
-            signals = support / "signals"
-            self.assertEqual(signals.read_text().strip(), "SIGHUP")
+    def test_idle_session_expires_even_if_status_is_polled(self):
+        session = {"COOKIE": "dummy-session"}
+        with (
+            patch.object(self.vpn, "notify_views"),
+            patch.object(self.vpn.time, "time", side_effect=[0, 1, 8 * 3600]),
+            patch.object(self.vpn.select, "select", return_value=([True], [], [])),
+        ):
+            self.vpn.idle(None, None, session, "profile")
+        self.assertEqual(session, {})
 
-            def run(command, failure=""):
-                return subprocess.run(
-                    [sys.executable, "-c", code, command],
-                    cwd=support,
-                    env=dict(env, TEST_FAILURE=failure),
-                    input=json.dumps(self.settings | {"port": str(port)}),
-                    capture_output=True,
-                    text=True,
-                    timeout=8,
-                    check=False,
-                )
-
-            self.assertEqual(run("status").stdout.strip(), "saved")
-            failure = run("resume", "Network unavailable")
-            self.assertNotEqual(failure.returncode, 0)
-            self.assertTrue(saved.exists())
-            if use_response:
-                with subprocess.Popen(
-                    [sys.executable, "-c", code, "resume"],
-                    cwd=support,
-                    env=env,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    text=True,
-                ) as session:
-                    try:
-                        session.stdin.write(
-                            json.dumps(self.settings | {"port": str(port)}) + "\n"
-                        )
-                        session.stdin.close()
-                        self.assertTrue(select.select([session.stdout], [], [], 6)[0])
-                        self.assertEqual(session.stdout.readline(), "OK\n")
-                        self.assertEqual(request("logout"), "SIGNED_OUT")
-                        self.assertEqual(session.wait(timeout=5), 0)
-                    finally:
-                        if session.poll() is None:
-                            session.kill()
-            else:
-                self.assertEqual(run("logout").stdout.strip(), "SIGNED_OUT")
-            self.assertEqual(signals.read_text().splitlines(), ["SIGHUP", "SIGINT"])
-            self.assertFalse(saved.exists())
-            self.assertEqual(run("resume").stdout.strip(), "AUTH_REQUIRED")
-            saved.write_text(
-                json.dumps(
-                    {
-                        "COOKIE": "dummy-session",
-                        "CONNECT_URL": "https://node.example.com/target",
-                        "RESOLVE": "node.example.com:192.0.2.4",
-                        "FINGERPRINT": "pin-sha256:dummy",
-                    }
-                )
-            )
-            self.assertEqual(
-                run("resume", "HTTP/1.1 401 Unauthorized").stdout.strip(),
-                "AUTH_REQUIRED",
-            )
-            self.assertEqual(run("status").stdout.strip(), "empty")
+    def test_offline_sign_out_requires_no_vpn_binaries(self):
+        with (
+            patch.object(
+                self.vpn, "find", side_effect=AssertionError("unexpected lookup")
+            ),
+            patch.object(self.vpn, "request", return_value=None),
+            patch.object(self.vpn, "report") as report,
+            patch.object(sys, "argv", ["vpn", "logout"]),
+            patch.object(sys, "stdin", Mock(readline=Mock(return_value="{}"))),
+        ):
+            self.vpn.main()
+            report.assert_called_once_with("SIGNED_OUT")
