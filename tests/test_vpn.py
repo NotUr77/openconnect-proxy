@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -291,7 +292,29 @@ class TestVPN(unittest.TestCase):
     def test_unresponsive_proxy_recovers_with_saved_session(self):
         self.run_session(True, recover=True)
 
-    def run_session(self, use_response, recover=False):
+    def test_failed_login_preserves_saved_session(self):
+        self.run_session(True, replace=True)
+
+    def test_missing_ocproxy_prevents_authentication(self):
+        with (
+            patch.object(
+                self.vpn,
+                "find",
+                side_effect=["openconnect", RuntimeError("Missing ocproxy")],
+            ) as lookup,
+            patch.object(self.vpn, "authenticate") as auth,
+            patch.object(self.vpn, "request", return_value=None),
+            patch.object(sys, "argv", ["vpn", "connect"]),
+            patch.object(sys, "stdin", StringIO(json.dumps(self.settings))),
+            self.assertRaisesRegex(RuntimeError, "Missing ocproxy"),
+        ):
+            self.vpn.main()
+        self.assertEqual(
+            [call.args[0] for call in lookup.call_args_list], ["openconnect", "ocproxy"]
+        )
+        auth.assert_not_called()
+
+    def run_session(self, use_response, recover=False, replace=False):
         with tempfile.TemporaryDirectory(dir="/tmp") as home:
             env = dict(os.environ, HOME=home)
             support = Path(home) / "Application Support" / ("long-path-" * 12)
@@ -414,7 +437,33 @@ vpn.main()
                             ]:
                                 self.assertNotIn(secret, f.read_bytes())
 
-                    if recover:
+                    if replace:
+                        other = dict(payload, gateway="https://another.example.com")
+                        with socket.socket() as busy:
+                            busy.bind(("127.0.0.1", 0))
+                            busy.listen()
+                            blocked = dict(other, port=str(busy.getsockname()[1]))
+                            self.assertIn("Cannot bind", request("connect", **blocked))
+                        self.assertIn(
+                            "Login failed",
+                            request("connect", **dict(payload, response="000000")),
+                        )
+                        (support / "failure").write_text("Network unavailable")
+                        self.assertIn(
+                            "Could not establish", request("connect", **other)
+                        )
+                        (support / "failure").unlink()
+                        self.assertEqual(request("status"), "saved")
+                        self.assertEqual(request("resume"), "OK")
+                        self.assertEqual(request("stop"), "STOPPED")
+                        self.assertEqual(request("connect", **other), "OK")
+                        self.assertEqual(request("stop"), "STOPPED")
+                        self.assertEqual(request("status"), "empty")
+                        self.assertEqual(
+                            request("status", gateway=other["gateway"]), "saved"
+                        )
+                        self.assertEqual(request("logout"), "SIGNED_OUT")
+                    elif recover:
                         (support / "failure").write_text("Network unavailable")
                         self.assertIn("Could not establish", request("resume"))
                         self.assertEqual(request("status"), "saved")
